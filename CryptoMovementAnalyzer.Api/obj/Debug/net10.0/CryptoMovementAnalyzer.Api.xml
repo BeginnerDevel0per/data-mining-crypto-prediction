@@ -85,6 +85,21 @@
             </summary>
             <returns>Çapraz doğrulama skorları ve en iyi modelin test verisindeki sonuçları</returns>
         </member>
+        <member name="M:CryptoMovementAnalyzer.Api.Controllers.MachineLearningController.GetConfusionMatrix">
+            <summary>
+            Rapor 2, Bölüm 5 için Modelin Test Verisindeki Karmaşıklık Matrisini (Confusion Matrix) üretir.
+            </summary>
+        </member>
+        <member name="M:CryptoMovementAnalyzer.Api.Controllers.MachineLearningController.GetRocCurve">
+            <summary>
+            Rapor 2, Bölüm 5 için Modelin ROC (Receiver Operating Characteristic) Eğrisini üretir.
+            </summary>
+        </member>
+        <member name="M:CryptoMovementAnalyzer.Api.Controllers.MachineLearningController.GetPrCurve">
+            <summary>
+            Rapor 2, Bölüm 5 için Modelin Precision-Recall (Hassasiyet-Duyarlılık) Eğrisini üretir.
+            </summary>
+        </member>
         <member name="T:CryptoMovementAnalyzer.Api.Helpers.MachineLearningHelper">
             <summary>
             Makine öğrenmesi işlemleri (Çapraz Doğrulama, Ölçekleme) için yardımcı metotları içeren statik sınıf.

@@ -3,12 +3,12 @@
   "WorkspaceRootPath": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|c:\\users\\muham\\onedrive\\masa\u00FCst\u00FC\\cryptomovementanalyzer\\cryptomovementanalyzer.api\\controllers\\machinelearningcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|solutionrelative:cryptomovementanalyzer.api\\controllers\\machinelearningcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+      "AbsoluteMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|c:\\users\\muham\\onedrive\\masa\u00FCst\u00FC\\cryptomovementanalyzer\\cryptomovementanalyzer.api\\controllers\\datacontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|solutionrelative:cryptomovementanalyzer.api\\controllers\\datacontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|c:\\users\\muham\\onedrive\\masa\u00FCst\u00FC\\cryptomovementanalyzer\\cryptomovementanalyzer.api\\helpers\\machinelearninghelper.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|solutionrelative:cryptomovementanalyzer.api\\helpers\\machinelearninghelper.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
+      "AbsoluteMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|c:\\users\\muham\\onedrive\\masa\u00FCst\u00FC\\cryptomovementanalyzer\\cryptomovementanalyzer.api\\controllers\\machinelearningcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{723A19AA-7105-C822-45A4-F710248BC917}|CryptoMovementAnalyzer.Api\\CryptoMovementAnalyzer.Api.csproj|solutionrelative:cryptomovementanalyzer.api\\controllers\\machinelearningcontroller.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     }
   ],
   "DocumentGroupContainers": [
@@ -18,7 +18,7 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 2,
+          "SelectedChildIndex": 1,
           "Children": [
             {
               "$type": "Bookmark",
@@ -26,26 +26,26 @@
             },
             {
               "$type": "Document",
-              "DocumentIndex": 1,
-              "Title": "MachineLearningHelper.cs",
-              "DocumentMoniker": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\CryptoMovementAnalyzer.Api\\Helpers\\MachineLearningHelper.cs",
-              "RelativeDocumentMoniker": "CryptoMovementAnalyzer.Api\\Helpers\\MachineLearningHelper.cs",
-              "ToolTip": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\CryptoMovementAnalyzer.Api\\Helpers\\MachineLearningHelper.cs",
-              "RelativeToolTip": "CryptoMovementAnalyzer.Api\\Helpers\\MachineLearningHelper.cs",
-              "ViewState": "AgIAAAkAAAAAAAAAAAAAADIAAAANAAAAAAAAAA==",
+              "DocumentIndex": 0,
+              "Title": "DataController.cs",
+              "DocumentMoniker": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\CryptoMovementAnalyzer.Api\\Controllers\\DataController.cs",
+              "RelativeDocumentMoniker": "CryptoMovementAnalyzer.Api\\Controllers\\DataController.cs",
+              "ToolTip": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\CryptoMovementAnalyzer.Api\\Controllers\\DataController.cs",
+              "RelativeToolTip": "CryptoMovementAnalyzer.Api\\Controllers\\DataController.cs",
+              "ViewState": "AgIAAB4AAAAAAAAAAAAYwFkBAAABAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-11-23T11:22:46.072Z",
+              "WhenOpened": "2026-11-30T09:27:55.311Z",
               "EditorCaption": ""
             },
             {
               "$type": "Document",
-              "DocumentIndex": 0,
+              "DocumentIndex": 1,
               "Title": "MachineLearningController.cs",
               "DocumentMoniker": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\CryptoMovementAnalyzer.Api\\Controllers\\MachineLearningController.cs",
               "RelativeDocumentMoniker": "CryptoMovementAnalyzer.Api\\Controllers\\MachineLearningController.cs",
               "ToolTip": "C:\\Users\\muham\\OneDrive\\Masa\u00FCst\u00FC\\CryptoMovementAnalyzer\\CryptoMovementAnalyzer.Api\\Controllers\\MachineLearningController.cs",
               "RelativeToolTip": "CryptoMovementAnalyzer.Api\\Controllers\\MachineLearningController.cs",
-              "ViewState": "AgIAAIoAAAAAAAAAAAAIwLcAAAAFAAAAAAAAAA==",
+              "ViewState": "AgIAAOQAAAAAAAAAAAA/wOkAAAA0AAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
               "WhenOpened": "2026-11-23T11:08:47.739Z",
               "EditorCaption": ""

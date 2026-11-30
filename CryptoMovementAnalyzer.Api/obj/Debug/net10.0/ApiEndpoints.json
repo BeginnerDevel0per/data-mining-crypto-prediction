@@ -81,6 +81,36 @@
   },
   {
     "ContainingType": "CryptoMovementAnalyzer.Api.Controllers.MachineLearningController",
+    "Method": "GetConfusionMatrix",
+    "RelativePath": "api/MachineLearning/get-confusion-matrix",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "CryptoMovementAnalyzer.Api.Controllers.MachineLearningController",
+    "Method": "GetPrCurve",
+    "RelativePath": "api/MachineLearning/get-pr-curve",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "CryptoMovementAnalyzer.Api.Controllers.MachineLearningController",
+    "Method": "GetRocCurve",
+    "RelativePath": "api/MachineLearning/get-roc-curve",
+    "HttpMethod": "GET",
+    "IsController": true,
+    "Order": 0,
+    "Parameters": [],
+    "ReturnTypes": []
+  },
+  {
+    "ContainingType": "CryptoMovementAnalyzer.Api.Controllers.MachineLearningController",
     "Method": "RunAdvancedModels",
     "RelativePath": "api/MachineLearning/run-advanced-models",
     "HttpMethod": "GET",

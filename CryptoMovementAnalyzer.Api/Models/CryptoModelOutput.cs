@@ -10,5 +10,7 @@ namespace CryptoMovementAnalyzer.Api.Models
 
         public float Probability { get; set; } // Olasılık (Örn: %75 ihtimalle yükselecek)
         public float Score { get; set; }
+
+        public bool Label { get; set; }
     }
 }

@@ -134,6 +134,45 @@
           }
         }
       }
+    },
+    "/api/MachineLearning/get-confusion-matrix": {
+      "get": {
+        "tags": [
+          "MachineLearning"
+        ],
+        "summary": "Rapor 2, Bölüm 5 için Modelin Test Verisindeki Karmaşıklık Matrisini (Confusion Matrix) üretir.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/MachineLearning/get-roc-curve": {
+      "get": {
+        "tags": [
+          "MachineLearning"
+        ],
+        "summary": "Rapor 2, Bölüm 5 için Modelin ROC (Receiver Operating Characteristic) Eğrisini üretir.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/api/MachineLearning/get-pr-curve": {
+      "get": {
+        "tags": [
+          "MachineLearning"
+        ],
+        "summary": "Rapor 2, Bölüm 5 için Modelin Precision-Recall (Hassasiyet-Duyarlılık) Eğrisini üretir.",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     }
   },
   "components": { },
