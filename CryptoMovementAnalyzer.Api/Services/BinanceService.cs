@@ -77,3 +77,4 @@ namespace CryptoMovementAnalyzer.Api.Services
         }
     }
 }
+ 

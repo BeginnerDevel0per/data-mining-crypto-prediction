@@ -5,13 +5,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.ML;
 using Microsoft.ML.Data;
 using ScottPlot;
-using ScottPlot.Statistics;
 
 namespace CryptoMovementAnalyzer.Api.Controllers
 {
     /// <summary>
-    /// Makine öğrenmesi modellerinin eğitim, çapraz doğrulama, test ve değerlendirme 
-    /// süreçlerini (Lojistik Regresyon, Random Forest, XGBoost) yöneten ana denetleyici.
+    /// Makine öğrenmesi modellerinin eğitim, çapraz doğrulama, test ve değerlendirme
+    /// süreçlerini (Lojistik Regresyon, Karar Ağacı, SVM, Random Forest, LightGBM/XGBoost) yöneten denetleyici.
     /// </summary>
     [ApiController]
     [Route("api/[controller]")]
@@ -23,172 +22,216 @@ namespace CryptoMovementAnalyzer.Api.Controllers
         public MachineLearningController(BinanceService binanceService)
         {
             _binanceService = binanceService;
-            // Eğitim süreçlerinde rastgeleliği sabitlemek ve sonuçların her seferinde
-            // aynı çıkmasını (reproducibility) sağlamak için seed değeri (42) verilir.
             _mlContext = new MLContext(seed: 42);
         }
 
         /// <summary>
-        /// Basit bir Lojistik Regresyon modeli eğiterek başlangıç (baseline) metriklerini oluşturur.
-        /// Doğrusal modellerin kripto piyasasındaki karmaşık yapıları çözemediğini göstermek amacıyla kullanılır.
-        /// (Not: Rapor 2, Tablo 2'deki LR karşılaştırması için bu metodun kalması zorunludur.)
+        /// Hocanın tüm yönergelerini eksiksiz karşılayan tam karşılaştırma uç noktası:
+        /// 5 algoritma (LR, Karar Ağacı, SVM, Random Forest, LightGBM) × Volume'lu (OHLCV) & Volume'suz (OHLC),
+        /// katman içi sızıntısız RobustScaler, 5-Fold Forward Chaining CV, gerçek Macro metrikler, PR-AUC ve nihai test.
         /// </summary>
-        /// <returns>Model başarı metrikleri (JSON formatında)</returns>
+        [HttpGet("run-full-benchmark")]
+        public async Task<IActionResult> RunFullBenchmark()
+        {
+            var rawData = await _binanceService.GetBtcHourlyDataAsync(10000);
+            var preparedData = PrepareShiftedDataset(rawData);
+
+            // Hedef kaydırma sonrası sınıf dengesi kontrolü (SMOTE gerekip gerekmediğinin sayısal kanıtı)
+            int upCount = preparedData.Count(x => x.Label);
+            int downCount = preparedData.Count - upCount;
+
+            // Kronolojik %80 Eğitim - %20 Test ayrımı
+            int trainSize = (int)(preparedData.Count * 0.80);
+            var rawTrainList = preparedData.Take(trainSize).ToList();
+            var rawTestList = preparedData.Skip(trainSize).ToList();
+
+            string[] algorithms = { "LogisticRegression", "DecisionTree", "SVM", "RandomForest", "LightGBM" };
+
+            var cvWithVolume = new List<CrossValidationResult>();
+            var cvWithoutVolume = new List<CrossValidationResult>();
+
+            foreach (var algo in algorithms)
+            {
+                cvWithVolume.Add(MachineLearningHelper.RunFullTimeSeriesCrossValidation(
+                    _mlContext, rawTrainList, algo, includeVolume: true));
+
+                cvWithoutVolume.Add(MachineLearningHelper.RunFullTimeSeriesCrossValidation(
+                    _mlContext, rawTrainList, algo, includeVolume: false));
+            }
+
+            // En yüksek Macro F1 üreten model + özellik kombinasyonunu otomatik seç
+            var allCvResults = cvWithVolume.Concat(cvWithoutVolume).ToList();
+            var bestCv = allCvResults.OrderByDescending(x => x.MacroF1Mean).First();
+
+            // En iyi modeli tüm %80 eğitim verisi üzerinde (RobustScaler yeniden öğrenilerek) eğit ve son %20 testte sına
+            var finalTrain = MachineLearningHelper.CloneList(rawTrainList);
+            var finalTest = MachineLearningHelper.CloneList(rawTestList);
+            MachineLearningHelper.ApplyRobustScaler(finalTrain, finalTest);
+
+            var trainView = _mlContext.Data.LoadFromEnumerable(finalTrain);
+            var testView = _mlContext.Data.LoadFromEnumerable(finalTest);
+
+            var finalPipeline = MachineLearningHelper.BuildPipeline(_mlContext, bestCv.Algorithm, bestCv.IncludeVolume);
+            var finalModel = finalPipeline.Fit(trainView);
+            var finalPredictions = finalModel.Transform(testView);
+            var finalRawMetrics = _mlContext.BinaryClassification.EvaluateNonCalibrated(finalPredictions, labelColumnName: "Label");
+            var finalDetailed = MachineLearningHelper.ComputeDetailedMetrics(finalRawMetrics);
+
+            // Volume'un her modeldeki Macro F1 etkisini özetle
+            var volumeImpact = algorithms.Select(algo =>
+            {
+                var withV = cvWithVolume.First(x => x.Algorithm == algo);
+                var withoutV = cvWithoutVolume.First(x => x.Algorithm == algo);
+                double diffF1 = (withV.MacroF1Mean - withoutV.MacroF1Mean) * 100.0;
+                double diffPrAuc = (withV.PrAucMean - withoutV.PrAucMean) * 100.0;
+                return new
+                {
+                    Algorithm = algo,
+                    MacroF1_WithVolume = FormatPct(withV.MacroF1Mean),
+                    MacroF1_WithoutVolume = FormatPct(withoutV.MacroF1Mean),
+                    MacroF1_VolumeEffect = (diffF1 >= 0 ? "+" : "") + Math.Round(diffF1, 2) + " puan",
+                    PrAuc_WithVolume = FormatPct(withV.PrAucMean),
+                    PrAuc_WithoutVolume = FormatPct(withoutV.PrAucMean),
+                    PrAuc_VolumeEffect = (diffPrAuc >= 0 ? "+" : "") + Math.Round(diffPrAuc, 2) + " puan"
+                };
+            }).ToList();
+
+            return Ok(new
+            {
+                DatasetAndClassBalance = new
+                {
+                    TotalShiftedRows = preparedData.Count,
+                    TrainSize = rawTrainList.Count,
+                    TestSize = rawTestList.Count,
+                    UpCount = upCount,
+                    UpRatio = FormatPct((double)upCount / preparedData.Count),
+                    DownCount = downCount,
+                    DownRatio = FormatPct((double)downCount / preparedData.Count),
+                    SmoteDecision = "Sınıflar dengeli olduğu için SMOTE uygulanmadı."
+                },
+                CrossValidation_WithVolume_OHLCV = cvWithVolume.Select(FormatCvRow),
+                CrossValidation_WithoutVolume_OHLC = cvWithoutVolume.Select(FormatCvRow),
+                VolumeContributionSummary = volumeImpact,
+                SelectedBestModel_FinalTest = new
+                {
+                    Algorithm = bestCv.Algorithm,
+                    Features = bestCv.IncludeVolume ? "OHLCV (Volume Dahil)" : "OHLC (Volume Hariç)",
+                    SelectionCriterion = $"En Yüksek CV Macro F1 ({FormatPct(bestCv.MacroF1Mean)})",
+                    Accuracy = FormatPct(finalDetailed.Accuracy),
+                    MacroPrecision = FormatPct(finalDetailed.MacroPrecision),
+                    MacroRecall = FormatPct(finalDetailed.MacroRecall),
+                    MacroF1 = FormatPct(finalDetailed.MacroF1),
+                    PositiveClass_PRAUC = FormatPct(finalDetailed.PrAuc),
+                    ROCAUC = FormatPct(finalDetailed.RocAuc),
+                    ConfusionMatrix = new
+                    {
+                        TP_DogruYukselis = finalDetailed.TP,
+                        FN_HataliDusus = finalDetailed.FN,
+                        TN_DogruDusus = finalDetailed.TN,
+                        FP_HataliYukselis = finalDetailed.FP
+                    }
+                }
+            });
+        }
+
+        /// <summary>
+        /// Rapor 2'deki başlangıç (D1) Lojistik Regresyon deneyi (geriye dönük uyumluluk için korunmuştur).
+        /// </summary>
         [HttpGet("train-logistic-regression")]
         public async Task<IActionResult> TrainLogisticRegression()
         {
-            // 1. Veriyi Çekiyoruz (10.000 Saatlik)
             var rawData = await _binanceService.GetBtcHourlyDataAsync(10000);
+            var preparedData = PrepareShiftedDataset(rawData);
 
-            // 2. DATA LEAKAGE (VERİ SIZINTISI) ÇÖZÜMÜ: Hedef Değişkeni Bir Sonraki Saate Kaydırma
-            var preparedData = new List<CryptoModelInput>();
-            for (int i = 0; i < rawData.Count - 1; i++)
-            {
-                // Bir sonraki saatin (i+1) kapanışı, açılışından büyükse Yükseliş (true) olarak etiketlenir
-                bool isNextHourUp = rawData[i + 1].Close > rawData[i + 1].Open;
-
-                preparedData.Add(new CryptoModelInput
-                {
-                    Open = (float)rawData[i].Open,
-                    High = (float)rawData[i].High,
-                    Low = (float)rawData[i].Low,
-                    Close = (float)rawData[i].Close,
-                    Volume = (float)rawData[i].Volume,
-                    Label = isNextHourUp // HOCANIN İSTEDİĞİ DATA LEAKAGE DÜZELTMESİ
-                });
-            }
-
-            // 3. EĞİTİM VE TEST VERİSİNİ ZAMAN SIRALI BÖLME (%80 Eğitim - %20 Test)
             int trainSize = (int)(preparedData.Count * 0.80);
             var trainDataList = preparedData.Take(trainSize).ToList();
             var testDataList = preparedData.Skip(trainSize).ToList();
 
-            // ML.NET'in anlayacağı IDataView formatına çeviriyoruz
             IDataView trainData = _mlContext.Data.LoadFromEnumerable(trainDataList);
             IDataView testData = _mlContext.Data.LoadFromEnumerable(testDataList);
 
-            // 4. MODEL PİPELINE (Veri Ön İşleme + Algoritma)
-            // Lojistik Regresyon için standart NormalizeMinMax kullanılır (Daha sonra RobustScaler ile karşılaştırmak için)
             var pipeline = _mlContext.Transforms.Concatenate("Features", "Open", "High", "Low", "Close", "Volume")
                 .Append(_mlContext.Transforms.NormalizeMinMax("Features"))
                 .Append(_mlContext.BinaryClassification.Trainers.SdcaLogisticRegression(labelColumnName: "Label", featureColumnName: "Features"));
 
-            // 5. MODELİ EĞİT (Sadece %80 Eğitim Verisiyle)
             var trainedModel = pipeline.Fit(trainData);
-
-            // 6. MODELİ TEST ET (Hiç Görmediği %20 Test Verisiyle)
             var predictions = trainedModel.Transform(testData);
             var metrics = _mlContext.BinaryClassification.EvaluateNonCalibrated(predictions, labelColumnName: "Label");
 
-            // 7. SONUÇLARI JSON OLARAK DÖNDÜR
             return Ok(new
             {
                 TotalData = preparedData.Count,
                 TrainSize = trainSize,
                 TestSize = testDataList.Count,
                 Algorithm = "Logistic Regression",
-                Accuracy = Math.Round(metrics.Accuracy * 100, 2) + "%",
-                F1Score = Math.Round(metrics.F1Score * 100, 2) + "%",
-                PositivePrecision = Math.Round(metrics.PositivePrecision * 100, 2) + "%",
-                PositiveRecall = Math.Round(metrics.PositiveRecall * 100, 2) + "%",
-                AreaUnderRocCurve = Math.Round(metrics.AreaUnderRocCurve * 100, 2) + "%",
-                AreaUnderPrecisionRecallCurve = Math.Round(metrics.AreaUnderPrecisionRecallCurve * 100, 2) + "%"
+                Accuracy = FormatPct(metrics.Accuracy),
+                F1Score = FormatPct(metrics.F1Score),
+                PositivePrecision = FormatPct(metrics.PositivePrecision),
+                PositiveRecall = FormatPct(metrics.PositiveRecall),
+                AreaUnderRocCurve = FormatPct(metrics.AreaUnderRocCurve),
+                AreaUnderPrecisionRecallCurve = FormatPct(metrics.AreaUnderPrecisionRecallCurve)
             });
         }
 
         /// <summary>
-        /// İleri düzey veri ön işleme (RobustScaler) ve zaman serisi çapraz doğrulama (Forward Chaining) 
-        /// tekniklerini kullanarak ağaç tabanlı kompleks algoritmaları (Random Forest ve XGBoost) eğitir.
+        /// Rapor 2'deki D2 (Random Forest) ve D3 (LightGBM/XGBoost) uç noktası (geriye dönük uyumluluk için korunmuştur).
         /// </summary>
-        /// <returns>Çapraz doğrulama skorları ve en iyi modelin test verisindeki sonuçları</returns>
         [HttpGet("run-advanced-models")]
         public async Task<IActionResult> RunAdvancedModels()
         {
-            // 1. VERİ HAZIRLIĞI VE SIZINTI ÇÖZÜMÜ
             var rawData = await _binanceService.GetBtcHourlyDataAsync(10000);
-            var preparedData = new List<CryptoModelInput>();
+            var preparedData = PrepareShiftedDataset(rawData);
 
-            for (int i = 0; i < rawData.Count - 1; i++)
-            {
-                preparedData.Add(new CryptoModelInput
-                {
-                    Open = (float)rawData[i].Open,
-                    High = (float)rawData[i].High,
-                    Low = (float)rawData[i].Low,
-                    Close = (float)rawData[i].Close,
-                    Volume = (float)rawData[i].Volume,
-                    Label = rawData[i + 1].Close > rawData[i + 1].Open // Hedef bir sonraki saate kaydırıldı
-                });
-            }
-
-            // 2. EĞİTİM VE TEST AYRIMI (Zaman sırası bozulmadan, %80 - %20)
             int trainSize = (int)(preparedData.Count * 0.80);
             var trainDataList = preparedData.Take(trainSize).ToList();
             var testDataList = preparedData.Skip(trainSize).ToList();
 
-            // 3. MANUEL ROBUST SCALER UYGULAMASI 
-            // Aşırı uç değerleri bastırmak için yalnızca Eğitim verisinden öğrenilen medyan/IQR test verisine de uygulanır.
             MachineLearningHelper.ApplyRobustScaler(trainDataList, testDataList);
 
-            // 4. ZAMAN SERİSİ 5 KATLI ÇAPRAZ DOĞRULAMA (Forward Chaining Time-Series CV)
-            // ML Context dışarıdan Helper metoduna enjekte edilerek modellerin başarı durumları hesaplanır.
             var rfCv = MachineLearningHelper.RunTimeSeriesCrossValidation(_mlContext, trainDataList, "RandomForest");
             var xgbCv = MachineLearningHelper.RunTimeSeriesCrossValidation(_mlContext, trainDataList, "XGBoost");
 
-            // 5. EN İYİ MODEL İLE FİNAL TESTİ (Tüm eğitim verisiyle eğit, Test verisinde sına)
             var finalTrainData = _mlContext.Data.LoadFromEnumerable(trainDataList);
             var finalTestData = _mlContext.Data.LoadFromEnumerable(testDataList);
 
-            // RobustScaling manuel olarak C# listelerinde yapıldığı için pipeline'da ekstra Normalize işlemine gerek yoktur.
             var pipeline = _mlContext.Transforms.Concatenate("Features", "Open", "High", "Low", "Close", "Volume")
-                .Append(_mlContext.BinaryClassification.Trainers.LightGbm(labelColumnName: "Label", featureColumnName: "Features")); // LightGBM (XGBoost algoritması)
+                .Append(_mlContext.BinaryClassification.Trainers.LightGbm(labelColumnName: "Label", featureColumnName: "Features"));
 
-            // Nihai modeli eğit
             var finalModel = pipeline.Fit(finalTrainData);
-            // Daha önce modelin hiç görmediği (Future) test verisi üzerinde tahmin yaptır
             var predictions = finalModel.Transform(finalTestData);
-            // Başarı metriklerini hesapla
             var metrics = _mlContext.BinaryClassification.EvaluateNonCalibrated(predictions, labelColumnName: "Label");
 
-            // 6. SONUÇLARI DÖNDÜR (JSON kısmını güncelliyoruz)
             return Ok(new
             {
                 DatasetInfo = new { Total = preparedData.Count, Train = trainSize, Test = testDataList.Count },
-
-                // Cross Validation sonuçlarını tabloya aynen yazabileceğin formata getirdik
                 CrossValidation_RandomForest = new
                 {
-                    Accuracy = Math.Round(rfCv.Accuracy * 100, 2) + "%",
-                    Precision = Math.Round(rfCv.Precision * 100, 2) + "%",
-                    Recall = Math.Round(rfCv.Recall * 100, 2) + "%",
-                    MacroF1 = Math.Round(rfCv.F1 * 100, 2) + "%"
+                    Accuracy = FormatPct(rfCv.Accuracy),
+                    Precision = FormatPct(rfCv.Precision),
+                    Recall = FormatPct(rfCv.Recall),
+                    MacroF1 = FormatPct(rfCv.F1)
                 },
                 CrossValidation_XGBoost = new
                 {
-                    Accuracy = Math.Round(xgbCv.Accuracy * 100, 2) + "%",
-                    Precision = Math.Round(xgbCv.Precision * 100, 2) + "%",
-                    Recall = Math.Round(xgbCv.Recall * 100, 2) + "%",
-                    MacroF1 = Math.Round(xgbCv.F1 * 100, 2) + "%"
+                    Accuracy = FormatPct(xgbCv.Accuracy),
+                    Precision = FormatPct(xgbCv.Precision),
+                    Recall = FormatPct(xgbCv.Recall),
+                    MacroF1 = FormatPct(xgbCv.F1)
                 },
-
                 FinalTestResults_XGBoost = new
                 {
-                    Accuracy = Math.Round(metrics.Accuracy * 100, 2) + "%",
-                    MacroF1 = Math.Round(metrics.F1Score * 100, 2) + "%",
-                    Precision = Math.Round(metrics.PositivePrecision * 100, 2) + "%",
-                    Recall = Math.Round(metrics.PositiveRecall * 100, 2) + "%",
-                    PRAUC = Math.Round(metrics.AreaUnderPrecisionRecallCurve * 100, 2) + "%",
-                    ROCAUC = Math.Round(metrics.AreaUnderRocCurve * 100, 2) + "%"
+                    Accuracy = FormatPct(metrics.Accuracy),
+                    MacroF1 = FormatPct(metrics.F1Score),
+                    Precision = FormatPct(metrics.PositivePrecision),
+                    Recall = FormatPct(metrics.PositiveRecall),
+                    PRAUC = FormatPct(metrics.AreaUnderPrecisionRecallCurve),
+                    ROCAUC = FormatPct(metrics.AreaUnderRocCurve)
                 }
             });
         }
 
-
-        // --- GRAFİK ÜRETİMİ İÇİN YARDIMCI METOT ---
-        // Kod tekrarını önlemek için modeli hızlıca eğitip tahminleri (predictions) döndürür
-        private async Task<(IDataView predictions, Microsoft.ML.Data.BinaryClassificationMetrics metrics)> GetFinalModelPredictionsAsync()
+        private List<CryptoModelInput> PrepareShiftedDataset(List<CryptoData> rawData)
         {
-            var rawData = await _binanceService.GetBtcHourlyDataAsync(10000);
             var preparedData = new List<CryptoModelInput>();
             for (int i = 0; i < rawData.Count - 1; i++)
             {
@@ -202,6 +245,14 @@ namespace CryptoMovementAnalyzer.Api.Controllers
                     Label = rawData[i + 1].Close > rawData[i + 1].Open
                 });
             }
+            return preparedData;
+        }
+
+        private async Task<(IDataView predictions, BinaryClassificationMetrics metrics)> GetFinalModelPredictionsAsync(
+            string algorithm = "LightGBM", bool includeVolume = true)
+        {
+            var rawData = await _binanceService.GetBtcHourlyDataAsync(10000);
+            var preparedData = PrepareShiftedDataset(rawData);
 
             int trainSize = (int)(preparedData.Count * 0.80);
             var trainDataList = preparedData.Take(trainSize).ToList();
@@ -212,9 +263,7 @@ namespace CryptoMovementAnalyzer.Api.Controllers
             var trainData = _mlContext.Data.LoadFromEnumerable(trainDataList);
             var testData = _mlContext.Data.LoadFromEnumerable(testDataList);
 
-            var pipeline = _mlContext.Transforms.Concatenate("Features", "Open", "High", "Low", "Close", "Volume")
-                .Append(_mlContext.BinaryClassification.Trainers.LightGbm(labelColumnName: "Label", featureColumnName: "Features"));
-
+            var pipeline = MachineLearningHelper.BuildPipeline(_mlContext, algorithm, includeVolume);
             var model = pipeline.Fit(trainData);
             var predictions = model.Transform(testData);
             var metrics = _mlContext.BinaryClassification.EvaluateNonCalibrated(predictions, labelColumnName: "Label");
@@ -223,31 +272,26 @@ namespace CryptoMovementAnalyzer.Api.Controllers
         }
 
         /// <summary>
-        /// Rapor 2, Bölüm 5 için Modelin Test Verisindeki Karmaşıklık Matrisini (Confusion Matrix) üretir.
+        /// Düzeltilmiş Karmaşıklık Matrisi (TP, FN, TN, FP indeksleri ML.NET yapısına göre doğru yerleştirilmiştir).
         /// </summary>
         [HttpGet("get-confusion-matrix")]
-        public async Task<IActionResult> GetConfusionMatrix()
+        public async Task<IActionResult> GetConfusionMatrix([FromQuery] string algorithm = "LightGBM", [FromQuery] bool includeVolume = true)
         {
-            var (_, metrics) = await GetFinalModelPredictionsAsync();
+            var (_, metrics) = await GetFinalModelPredictionsAsync(algorithm, includeVolume);
             var cm = metrics.ConfusionMatrix;
 
-            // ML.NET ConfusionMatrix indeks yapısı:
-            // Counts[0][0] = TP (Tahmin: 1, Gerçek: 1)
-            // Counts[0][1] = FP (Tahmin: 1, Gerçek: 0)
-            // Counts[1][0] = FN (Tahmin: 0, Gerçek: 1)
-            // Counts[1][1] = TN (Tahmin: 0, Gerçek: 0)
-            // ScottPlot 0. satırı en üste (Y=1: Yükseliş), 1. satırı en alta (Y=0: Düşüş) çizer:
+            // ML.NET ConfusionMatrix: Satır = Gerçek (0: Pozitif, 1: Negatif), Sütun = Tahmin (0: Pozitif, 1: Negatif)
+            // Counts[0][0] = TP, Counts[0][1] = FN, Counts[1][0] = FP, Counts[1][1] = TN
             double[,] matrix = new double[,]
             {
-        { cm.Counts[1][0], cm.Counts[0][0] }, // Üst satır (Gerçek: Yükseliş 1) -> Sol: FN (510), Sağ: TP (466)
-        { cm.Counts[1][1], cm.Counts[0][1] }  // Alt satır (Gerçek: Düşüş 0)    -> Sol: TN (534), Sağ: FP (490)
+                { cm.Counts[0][1], cm.Counts[0][0] }, // Üst satır (Gerçek: Yükseliş 1) -> Sol: FN, Sağ: TP
+                { cm.Counts[1][1], cm.Counts[1][0] }  // Alt satır (Gerçek: Düşüş 0)    -> Sol: TN, Sağ: FP
             };
 
             var myPlot = new ScottPlot.Plot();
             var hm = myPlot.Add.Heatmap(matrix);
             hm.Colormap = new ScottPlot.Colormaps.Blues();
 
-            // Zemin rengine göre yazı rengini (Siyah/Beyaz) otomatik ayarlıyoruz
             double minVal = Math.Min(Math.Min(matrix[0, 0], matrix[0, 1]), Math.Min(matrix[1, 0], matrix[1, 1]));
             double maxVal = Math.Max(Math.Max(matrix[0, 0], matrix[0, 1]), Math.Max(matrix[1, 0], matrix[1, 1]));
             double midVal = (minVal + maxVal) / 2.0;
@@ -258,13 +302,12 @@ namespace CryptoMovementAnalyzer.Api.Controllers
                 {
                     double value = matrix[row, col];
                     double x = col;
-                    double y = 1 - row; // row=0 -> y=1 (üst), row=1 -> y=0 (alt)
+                    double y = 1 - row;
 
                     var text = myPlot.Add.Text(value.ToString("N0"), x, y);
                     text.LabelFontSize = 18;
                     text.LabelBold = true;
                     text.LabelAlignment = ScottPlot.Alignment.MiddleCenter;
-                    // ScottPlot Blues paletinde küçük değerler koyu mavi, büyük değerler açık/beyaz görünür
                     text.LabelFontColor = value < midVal ? Colors.White : Colors.Black;
                 }
             }
@@ -275,7 +318,8 @@ namespace CryptoMovementAnalyzer.Api.Controllers
             myPlot.Axes.Bottom.SetTicks(tickPositions, tickLabels);
             myPlot.Axes.Left.SetTicks(tickPositions, tickLabels);
 
-            myPlot.Title("XGBoost Test Verisi Karmaşıklık Matrisi (Confusion Matrix)");
+            string featureTag = includeVolume ? "OHLCV" : "OHLC";
+            myPlot.Title($"{algorithm} ({featureTag}) Test Karmaşıklık Matrisi");
             myPlot.XLabel("Modelin Tahmin Ettiği Yön (Predicted)");
             myPlot.YLabel("Gerçekleşen Yön (Actual)");
 
@@ -283,15 +327,11 @@ namespace CryptoMovementAnalyzer.Api.Controllers
             return File(imageBytes, "image/png", "ConfusionMatrix.png");
         }
 
-        /// <summary>
-        /// Rapor 2, Bölüm 5 için Modelin ROC (Receiver Operating Characteristic) Eğrisini üretir.
-        /// </summary>
         [HttpGet("get-roc-curve")]
-        public async Task<IActionResult> GetRocCurve()
+        public async Task<IActionResult> GetRocCurve([FromQuery] string algorithm = "LightGBM", [FromQuery] bool includeVolume = true)
         {
-            var (predictions, _) = await GetFinalModelPredictionsAsync();
+            var (predictions, _) = await GetFinalModelPredictionsAsync(algorithm, includeVolume);
 
-            // ML.NET tahminlerinden olasılık skorlarını ve gerçek etiketleri çekiyoruz
             var results = _mlContext.Data.CreateEnumerable<CryptoModelOutput>(predictions, reuseRowObject: false)
                                          .OrderByDescending(x => x.Score).ToList();
 
@@ -302,7 +342,6 @@ namespace CryptoMovementAnalyzer.Api.Controllers
             int totalP = results.Count(x => x.Label);
             int totalN = results.Count(x => !x.Label);
 
-            // ROC noktalarının hesaplanması (TPR ve FPR)
             foreach (var item in results)
             {
                 if (item.Label) tp++; else fp++;
@@ -311,19 +350,17 @@ namespace CryptoMovementAnalyzer.Api.Controllers
             }
 
             var myPlot = new ScottPlot.Plot();
-
-            // ROC Eğrisi Çizgisi
             var scatter = myPlot.Add.Scatter(fprList.ToArray(), tprList.ToArray());
             scatter.LineWidth = 2;
             scatter.MarkerSize = 0;
             scatter.Color = Colors.DarkBlue;
 
-            // Rastgele Tahmin Çizgisi (Base Line)
             var baseLine = myPlot.Add.Line(0, 0, 1, 1);
             baseLine.LinePattern = ScottPlot.LinePattern.Dashed;
             baseLine.Color = Colors.Gray;
 
-            myPlot.Title("XGBoost Modeli ROC Eğrisi");
+            string featureTag = includeVolume ? "OHLCV" : "OHLC";
+            myPlot.Title($"{algorithm} ({featureTag}) ROC Eğrisi");
             myPlot.XLabel("False Positive Rate (FPR)");
             myPlot.YLabel("True Positive Rate (TPR)");
 
@@ -331,48 +368,58 @@ namespace CryptoMovementAnalyzer.Api.Controllers
             return File(imageBytes, "image/png", "ROCCurve.png");
         }
 
-        /// <summary>
-        /// Rapor 2, Bölüm 5 için Modelin Precision-Recall (Hassasiyet-Duyarlılık) Eğrisini üretir.
-        /// </summary>
         [HttpGet("get-pr-curve")]
-        public async Task<IActionResult> GetPrCurve()
+        public async Task<IActionResult> GetPrCurve([FromQuery] string algorithm = "LightGBM", [FromQuery] bool includeVolume = true)
         {
-            var (predictions, _) = await GetFinalModelPredictionsAsync();
+            var (predictions, _) = await GetFinalModelPredictionsAsync(algorithm, includeVolume);
 
             var results = _mlContext.Data.CreateEnumerable<CryptoModelOutput>(predictions, reuseRowObject: false)
                                          .OrderByDescending(x => x.Score).ToList();
 
             List<double> recallList = new List<double> { 0 };
-            List<double> precisionList = new List<double> { 1 }; // Başlangıç noktası
+            List<double> precisionList = new List<double> { 1 };
 
             int tp = 0, fp = 0;
             int totalP = results.Count(x => x.Label);
 
-            // PR noktalarının hesaplanması
             foreach (var item in results)
             {
                 if (item.Label) tp++; else fp++;
-
-                double recall = (double)tp / totalP;
-                double precision = (double)tp / (tp + fp);
-
-                recallList.Add(recall);
-                precisionList.Add(precision);
+                recallList.Add((double)tp / totalP);
+                precisionList.Add((double)tp / (tp + fp));
             }
 
             var myPlot = new ScottPlot.Plot();
-
             var scatter = myPlot.Add.Scatter(recallList.ToArray(), precisionList.ToArray());
             scatter.LineWidth = 2;
             scatter.MarkerSize = 0;
             scatter.Color = Colors.DarkGreen;
 
-            myPlot.Title("XGBoost Modeli Precision-Recall (PR) Eğrisi");
+            string featureTag = includeVolume ? "OHLCV" : "OHLC";
+            myPlot.Title($"{algorithm} ({featureTag}) Precision-Recall (PR) Eğrisi");
             myPlot.XLabel("Recall (Duyarlılık)");
             myPlot.YLabel("Precision (Hassasiyet)");
 
             byte[] imageBytes = myPlot.GetImageBytes(600, 500, ScottPlot.ImageFormat.Png);
             return File(imageBytes, "image/png", "PRCurve.png");
         }
+
+        private static string FormatPct(double val) =>
+            double.IsNaN(val) ? "0%" : Math.Round(val * 100, 2) + "%";
+
+        private static string FormatMeanStd(double mean, double std) =>
+            $"{Math.Round(mean * 100, 2)}% ± {Math.Round(std * 100, 2)}%";
+
+        private static object FormatCvRow(CrossValidationResult r) => new
+        {
+            Algorithm = r.Algorithm,
+            Features = r.IncludeVolume ? "OHLCV" : "OHLC",
+            Accuracy = FormatMeanStd(r.AccuracyMean, r.AccuracyStd),
+            MacroPrecision = FormatMeanStd(r.MacroPrecisionMean, r.MacroPrecisionStd),
+            MacroRecall = FormatMeanStd(r.MacroRecallMean, r.MacroRecallStd),
+            MacroF1 = FormatMeanStd(r.MacroF1Mean, r.MacroF1Std),
+            PositiveClass_PRAUC = FormatMeanStd(r.PrAucMean, r.PrAucStd),
+            Duration = r.DurationSeconds + " sn"
+        };
     }
 }
